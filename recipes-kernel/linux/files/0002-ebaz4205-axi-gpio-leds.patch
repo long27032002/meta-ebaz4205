@@ -1,0 +1,74 @@
+From: EBAZ4205 BSP
+Subject: [PATCH] ARM: dts: zynq-ebaz4205: describe the AXI GPIO and board LEDs
+
+The PL design instantiates an AXI GPIO at 0x41200000 driving the two on-board
+LEDs. Nothing can discover this by probing — it exists only because a bitstream
+was loaded — so it has to be described explicitly.
+
+With this node the in-tree gpio-xilinx driver binds and gpio-leds exposes
+/sys/class/leds/{green,red}, replacing /dev/mem poking.
+
+The clocks property matters beyond documentation: gpio-xilinx calls
+devm_clk_get_optional() and clk_prepare_enable(), so declaring FCLK0 here makes
+the driver hold the clock on. That is the correct mechanism; the earlier
+fclk-enable workaround is kept only as a safety net in case the driver fails to
+probe.
+
+LED6 is common anode — anodes to VCC through 150R, cathodes to the Zynq — so
+the GPIOs are active low (flag 1 = GPIO_ACTIVE_LOW).
+---
+ arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts | 46 +++++++++++++++++++++++
+ 1 file changed, 46 insertions(+)
+
+--- a/arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts
++++ b/arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts
+@@ -144,3 +144,49 @@
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pinctrl_uart1_default>;
+ };
++
++/*
++ * Programmable logic peripherals.
++ *
++ * The amba node in zynq-7000.dtsi is "simple-bus" with #address-cells = <1>,
++ * #size-cells = <1> and an empty "ranges", i.e. a 1:1 address map — so reg is
++ * just <physical-address size>.
++ */
++&amba {
++	axi_gpio_led: gpio@41200000 {
++		compatible = "xlnx,xps-gpio-1.00.a";
++		reg = <0x41200000 0x10000>;
++
++		gpio-controller;
++		#gpio-cells = <2>;
++
++		/* Must match the IP configuration in the block design */
++		xlnx,gpio-width = <2>;
++		xlnx,is-dual = <0>;
++		xlnx,tri-default = <0x0>;   /* 0 = output, per bit */
++		xlnx,dout-default = <0x3>;  /* both high = both LEDs off at probe */
++
++		/* FCLK0; clkc index 15. The driver enables this itself. */
++		clocks = <&clkc 15>;
++	};
++};
++
++/ {
++	leds {
++		compatible = "gpio-leds";
++
++		led_green: led-green {
++			label = "green";
++			/* bit 0 -> W13; flag 1 = GPIO_ACTIVE_LOW */
++			gpios = <&axi_gpio_led 0 1>;
++			default-state = "off";
++		};
++
++		led_red: led-red {
++			label = "red";
++			/* bit 1 -> W14; flag 1 = GPIO_ACTIVE_LOW */
++			gpios = <&axi_gpio_led 1 1>;
++			default-state = "off";
++		};
++	};
++};

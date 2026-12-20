@@ -1,15 +1,16 @@
-# The SD cho EBAZ4205.
+# SD card layout for the EBAZ4205.
 #
-# Zynq BootROM doc BOOT.BIN tu phan vung DAU TIEN, phai la FAT va phai duoc
-# danh dau active (--active). Khong dat active thi BootROM bo qua va board im.
+# The Zynq BootROM reads BOOT.BIN from the FIRST partition, which must be FAT
+# and marked active. Without --active the BootROM skips it and the board stays
+# completely silent.
 #
-# --source bootimg-partition: lay file tu IMAGE_BOOT_FILES trong DEPLOY_DIR_IMAGE.
-# Khac voi xilinx-default-sd.wks (lay tu /boot trong rootfs) — cach nay cho ta
-# kiem soat chinh xac cai gi nam trong phan vung FAT.
-part /boot --source bootimg-partition --ondisk mmcblk0 --fstype=vfat \
-     --label boot --active --align 4 --size 64
-
-part /     --source rootfs --ondisk mmcblk0 --fstype=ext4 \
-     --label root --align 4
+# --source bootimg-partition pulls the files listed in IMAGE_BOOT_FILES from
+# DEPLOY_DIR_IMAGE. This differs from xilinx-default-sd.wks, which populates the
+# boot partition from the rootfs /boot instead.
+#
+# Keep each "part" on ONE line: wic parses line by line with argparse and does
+# not support "\" continuations.
+part /boot --source bootimg-partition --ondisk mmcblk0 --fstype=vfat --label boot --active --align 4 --size 64
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label root --align 4
 
 bootloader --ptable msdos

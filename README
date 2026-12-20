@@ -1,41 +1,80 @@
-This README file contains information on the contents of the meta-ebaz4205 layer.
+meta-ebaz4205
+=============
 
-Please see the corresponding sections below for details.
+Yocto BSP layer for the Ebang EBAZ4205 — a recycled Bitmain miner control board
+built around a Zynq-7000 XC7Z010-1CLG400I with 256 MB DDR3.
+
+The board boots from SD after the documented R2584/R2577 resistor swap. No FSBL
+is used: stage 1 is U-Boot SPL, so no Xilinx XSCT/Vitis install is required
+anywhere in the flow.
+
 
 Dependencies
-============
+------------
 
-  URI: <first dependency>
-  branch: <branch name>
+  URI:    git://git.yoctoproject.org/poky
+  branch: scarthgap
 
-  URI: <second dependency>
-  branch: <branch name>
+  URI:    git://git.yoctoproject.org/meta-arm
+  branch: scarthgap
+  layers: meta-arm-toolchain, meta-arm
 
-  .
-  .
-  .
+  URI:    https://github.com/Xilinx/meta-xilinx
+  branch: rel-v2024.2
+  layer:  meta-xilinx-core
 
-Patches
-=======
+Note that meta-xilinx-bsp is deliberately NOT used. On rel-v2024.2 it contains a
+single file, fsbl-firmware_%.bbappend, whose base recipe lives in
+meta-xilinx-standalone and requires Vitis. Including it produces:
 
-Please submit any patches against the meta-ebaz4205 layer to the xxxx mailing list (xxxx@zzzz.org)
-and cc: the maintainer:
-
-Maintainer: XXX YYYYYY <xxx.yyyyyy@zzzzz.com>
-
-Table of Contents
-=================
-
-  I. Adding the meta-ebaz4205 layer to your build
- II. Misc
+    ERROR: No recipes in default available for: .../fsbl-firmware_%.bbappend
 
 
-I. Adding the meta-ebaz4205 layer to your build
-=================================================
+Contents
+--------
 
-Run 'bitbake-layers add-layer meta-ebaz4205'
+  conf/machine/ebaz4205.conf
+      Machine definition. Heavily commented — several settings exist to work
+      around assumptions in meta-xilinx that only hold for the full Xilinx
+      tool flow (FSBL + XSCT + UBOOT_SUFFIX=bin).
 
-II. Misc
-========
+  recipes-bsp/platform-init/
+      Enables the otherwise dormant platform-init recipe and supplies
+      ps7_init_gpl.c/h exported from the Vivado design. Also works around an
+      upstream LIC_FILES_CHKSUM that points at a renamed license file.
 
---- replace with specific information about the meta-ebaz4205 layer ---
+  recipes-bsp/u-boot/
+      Board device tree for U-Boot (upstream only ships zc706 and friends), a
+      config fragment selecting it, and a custom boot script providing bitstream
+      loading plus an NFS-root development mode.
+
+  recipes-bsp/bitstream/
+      Deploys the PL bitstream that routes ENET0 EMIO to the Ethernet PHY.
+
+  wic/ebaz4205-sd.wks
+      SD image layout. Boot files come from IMAGE_BOOT_FILES via
+      bootimg-partition rather than from the rootfs /boot.
+
+
+Hardware notes
+--------------
+
+  Zynq        XC7Z010-1CLG400I
+  PS_CLK      33.333 MHz from oscillator X8, ball E7
+  DDR3        Etron EM6GD16EWKG-12H, 2 Gbit, 128M x 16, 1.5 V
+  UART        J7 pin 2 (TXD) -> MIO24, pin 3 (RXD) -> MIO25, 115200 8N1
+  Ethernet    IP101GA PHY in MII mode, wired to PL bank 34 via EMIO
+              MDC = W15, MDIO = Y14 (the schematic net name "REST.ON_0" is
+              misleading; the real PHY reset is pin 42, driven by U65 SGM706)
+  Boot mode   IO0 = MIO5, IO2 = MIO4; SD = 1,1
+              (remove R2584, fit R2577)
+
+The PHY has its own 25 MHz crystal (Y3) on early board revisions. Later
+revisions fit R1485 instead and take the clock from the Zynq on ball U18 — in
+that case FCLK3 must be driven at 25 MHz.
+
+
+Maintainer
+----------
+
+  Nguyen Nhu Hai Long <long27032002@gmail.com>

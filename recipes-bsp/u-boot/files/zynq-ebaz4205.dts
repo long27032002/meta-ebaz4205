@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * U-Boot device tree for the Ebang EBAZ4205
+ *
+ * WHY THIS FILE EXISTS:
+ * xilinx_zynq_virt_defconfig sets CONFIG_DEFAULT_DEVICE_TREE="zynq-zc706" and
+ * CONFIG_OF_LIST does not include ebaz4205. On real hardware that produces:
+ *
+ *   Model: Xilinx ZC706 board
+ *   DRAM:  ECC disabled 1 GiB        <- WRONG, this board has 256 MB
+ *   Net:   Could not get PHY for eth0: addr 7
+ *   No ethernet found.
+ *   Loading Device Tree to 2fffa000  <- 0x2FFFA000 = 768 MB, OUTSIDE real RAM
+ *
+ * That last line is the dangerous one: believing it has 1 GiB, U-Boot places
+ * the FDT around 768 MB. It works only because the DDR controller aliases the
+ * address (0x2FFFA000 -> 0x0FFFA000). That is luck, not correctness, and it
+ * will break once the kernel grows.
+ *
+ * This DT is deliberately minimal: only what U-Boot needs to load a kernel and
+ * talk to the network. Linux has its own device tree, shipped in the kernel.
+ */
+
+/dts-v1/;
+#include "zynq-7000.dtsi"
+
+/ {
+	model = "Ebang EBAZ4205";
+	compatible = "ebang,ebaz4205", "xlnx,zynq-7000";
+
+	aliases {
+		ethernet0 = &gem0;
+		serial0   = &uart1;
+		mmc0      = &sdhci0;
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x10000000>;   /* 256 MB — Etron EM6GD16EWKG-12H, 16-bit */
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/*
+	 * TX clock for the Ethernet MAC, declared as a fixed 25 MHz.
+	 *
+	 * This is a statement of fact, not a workaround: the PS is configured with
+	 * PCW_ENET0_PERIPHERAL_CLKSRC = External, so in MII the PHY drives TX_CLK,
+	 * and at 100 Mbps that is 25 MHz (4 bits x 25 MHz = 100 Mbit/s).
+	 *
+	 * Without this, zynq_gem.c points tx_clk at clkc index 13 (the PS GEM0
+	 * divider), finds it reporting the wrong rate, tries to program it, and
+	 * fails because nothing is driving that divider:
+	 *
+	 *     zynq_gem ethernet@e000b000: failed to set tx clock rate 25000000
+	 *
+	 * The driver only calls clk_set_rate() when clk_get_rate() disagrees with
+	 * the rate it wants, so reporting 25 MHz makes it skip the attempt.
+	 *
+	 * Caveat: if the link ever negotiates 10 Mbps, TX_CLK is 2.5 MHz and the
+	 * mismatch returns. Not a concern here — the link comes up at 100/full.
+	 */
+	gem0_tx_clk: gem0-tx-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+	};
+};
+
+&clkc {
+	/*
+	 * 33.333 MHz from oscillator X8 (schematic page 3, ball E7).
+	 * Get this wrong and every derived clock is wrong: the CPU would come out
+	 * at 1000 MHz (above the 667 MHz rating of the 7z010-1) and DDR at 800
+	 * instead of 533.
+	 */
+	ps-clk-frequency = <33333333>;
+};
+
+&uart1 {
+	/* bootph-all: this node must also be present in SPL for the early console */
+	bootph-all;
+	status = "okay";
+};
+
+&sdhci0 {
+	bootph-all;
+	status = "okay";
+	disable-wp;
+};
+
+&gem0 {
+	status = "okay";
+
+	/*
+	 * MII, not rgmii: the IP101GA PHY is wired through EMIO out to PL bank 34.
+	 * The PHY sits at address 0 on the MDIO bus (MDC = W15, MDIO = Y14).
+	 *
+	 * NOTE: Ethernet in U-Boot only works once the bitstream has been loaded,
+	 * because the EMIO signals pass through PL fabric to reach the pins.
+	 * boot.scr loads the bitstream first, so network commands are usable after
+	 * that point (e.g. from within boot.scr) but not at the "Net:" line during
+	 * early init.
+	 */
+	phy-mode = "mii";
+	phy-handle = <&ethernet_phy>;
+
+	/* pclk and hclk stay on the PS APER gate (clkc 30); only tx_clk changes */
+	clocks = <&clkc 30>, <&clkc 30>, <&gem0_tx_clk>;
+	clock-names = "pclk", "hclk", "tx_clk";
+
+	ethernet_phy: ethernet-phy@0 {
+		reg = <0>;
+	};
+};

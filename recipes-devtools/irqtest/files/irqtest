@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""
+irqtest — wait on the interrupt from the custom AXI peripheral.
+
+    irqtest [period_ms] [count]
+
+Defaults: 1000 ms period, 5 interrupts.
+
+HOW THIS WORKS WITHOUT A KERNEL MODULE
+    The device tree binds the peripheral to uio_pdrv_genirq, which creates
+    /dev/uio0. A read() on that file blocks until the interrupt fires, then
+    returns the total number of interrupts seen so far as a 32-bit integer.
+    The peripheral's registers are reached by mmap()ing the same file.
+
+    So the kernel does exactly two things for us: it owns the interrupt line,
+    and it hands us the registers. Everything else is here.
+
+THE ACKNOWLEDGE DANCE
+    Our interrupt is level-high: it stays asserted until the hardware is told
+    to drop it. That means after each one we must
+
+        1. clear irq_status in the peripheral  (write 1 to bit 0)
+        2. re-arm the UIO driver               (write 1 to /dev/uio0)
+
+    Skip step 1 and the line stays high, so the handler fires forever.
+    Skip step 2 and uio_pdrv_genirq leaves the IRQ masked, so nothing ever
+    fires again. Both failure modes are easy to hit and look nothing alike.
+"""
+
+import mmap
+import os
+import struct
+import sys
+import time
+
+UIO = "/dev/uio0"
+MAP_SIZE = 0x1000
+
+# Register offsets, matching rtl/ebaz_axi_demo.v
+R_SCRATCH, R_COUNTER, R_LED, R_ID = 0x00, 0x04, 0x08, 0x0C
+R_IRQ_EN, R_IRQ_STATUS, R_IRQ_PERIOD = 0x10, 0x14, 0x18
+
+ID_MAGIC = 0xEBA24205
+FCLK_HZ = 100_000_000
+
+
+def main():
+    period_ms = float(sys.argv[1]) if len(sys.argv) > 1 else 1000.0
+    want = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+
+    if not os.path.exists(UIO):
+        print(f"error: {UIO} not present — is the DT node bound to uio?",
+              file=sys.stderr)
+        print("       check: ls /sys/class/uio/ ; dmesg | grep -i uio",
+              file=sys.stderr)
+        return 1
+
+    fd = os.open(UIO, os.O_RDWR)
+    regs = mmap.mmap(fd, MAP_SIZE, offset=0)
+
+    def rd(off):
+        return struct.unpack("<I", regs[off:off + 4])[0]
+
+    def wr(off, val):
+        regs[off:off + 4] = struct.pack("<I", val)
+
+    ident = rd(R_ID)
+    print(f"id register      : {ident:#010x}", end="")
+    if ident != ID_MAGIC:
+        print("  <-- WRONG, expected 0xeba24205")
+        return 1
+    print("  ok")
+
+    period_clocks = int(period_ms / 1000.0 * FCLK_HZ)
+    print(f"period           : {period_ms:g} ms = {period_clocks:,} clocks")
+    print(f"waiting for      : {want} interrupts\n")
+
+    wr(R_IRQ_STATUS, 1)              # clear anything stale
+    wr(R_IRQ_PERIOD, period_clocks)
+    wr(R_IRQ_EN, 1)
+
+    try:
+        prev = time.monotonic()
+        for i in range(1, want + 1):
+            os.write(fd, struct.pack("<I", 1))   # re-arm the UIO driver
+
+            data = os.read(fd, 4)                # blocks here until the IRQ
+            total = struct.unpack("<I", data)[0]
+
+            now = time.monotonic()
+            gap_ms = (now - prev) * 1000.0
+            prev = now
+
+            counter = rd(R_COUNTER)
+            wr(R_IRQ_STATUS, 1)                  # clear it in the hardware
+
+            print(f"  irq {i:2d}  kernel count {total:5d}   "
+                  f"gap {gap_ms:7.1f} ms   counter {counter:#010x}")
+    finally:
+        wr(R_IRQ_EN, 0)
+        wr(R_IRQ_STATUS, 1)
+        regs.close()
+        os.close(fd)
+
+    print("\nIf the gaps match the requested period, a signal crossed from")
+    print("fabric into the GIC into the kernel into this process.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,62 @@
+#!/bin/sh
+# ============================================================================
+# update-boot — refresh files on the SD card's boot partition from the laptop,
+# without ever removing the card.
+#
+#     update-boot                 fetch the bitstream (the usual case)
+#     update-boot boot.scr        fetch something else
+#     update-boot ebaz4205.bit boot.scr u-boot.img
+#
+# The board writes to its own /dev/mmcblk0p1. That is possible because the
+# FAT partition is just a filesystem the running kernel can mount — the only
+# reason it normally needs a card reader is habit.
+#
+# WHY THE BITSTREAM CANNOT SIMPLY COME OVER THE NETWORK AT BOOT
+# Ethernet on this board goes through EMIO, so the PHY is unreachable until
+# the PL is configured. U-Boot therefore has to load the bitstream from local
+# storage before it can use the network at all. The file must live on the
+# card; this script just removes the need to carry the card to a laptop.
+# ============================================================================
+set -e
+
+SERVER=${SERVER:-192.168.50.1}
+BOOTDEV=${BOOTDEV:-/dev/mmcblk0p1}
+MNT=/mnt/boot
+
+FILES="$*"
+[ -n "$FILES" ] || FILES=ebaz4205.bit
+
+echo "server : $SERVER"
+echo "files  : $FILES"
+
+# Fetch into RAM first. If a download fails we must not have already
+# overwritten a working file on the card.
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+for f in $FILES; do
+    printf '  fetching %-16s ' "$f"
+    if tftp -g -r "$f" -l "$TMP/$f" "$SERVER" 2>/dev/null && [ -s "$TMP/$f" ]; then
+        echo "$(stat -c%s "$TMP/$f") bytes"
+    else
+        echo "FAILED"
+        echo "ERROR: could not fetch $f from $SERVER — nothing written." >&2
+        exit 1
+    fi
+done
+
+mkdir -p "$MNT"
+mount -t vfat "$BOOTDEV" "$MNT"
+trap 'umount "$MNT" 2>/dev/null; rm -rf "$TMP"' EXIT
+
+for f in $FILES; do
+    cp "$TMP/$f" "$MNT/$f"
+    printf '  wrote    %-16s %s bytes\n' "$f" "$(stat -c%s "$MNT/$f")"
+done
+
+sync
+umount "$MNT"
+trap 'rm -rf "$TMP"' EXIT
+
+echo
+echo "Done. Reboot for the new files to take effect."

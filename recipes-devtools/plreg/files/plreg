@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""
+plreg — read and write physical memory addresses from userspace.
+
+    plreg 0x41200000            read
+    plreg 0x41200000 0x3        write
+    plreg 0x41200000 0x3 -v     write, then read back and report
+
+Intended for poking PL registers over AXI without writing a kernel driver.
+Requires root, because it opens /dev/mem.
+
+WHY /dev/mem WORKS
+    /dev/mem is a file whose contents are physical memory. Byte N of the file
+    is physical address N. mmap() maps a page of it into this process, after
+    which an ordinary array write becomes a real bus transaction.
+
+WHY O_SYNC IS NOT OPTIONAL
+    Without it the CPU may satisfy the write from cache and never put it on the
+    bus, so the hardware never sees it. Device registers must be uncached: a
+    write has a side effect, and two reads of the same address can legitimately
+    return different values.
+"""
+
+import mmap
+import os
+import struct
+import sys
+
+PAGE = 0x1000
+
+
+def access(addr, value=None):
+    """Read, or write then return, the 32-bit word at physical `addr`."""
+    # mmap requires a page-aligned offset, so map the containing page and
+    # index into it.
+    base = addr & ~(PAGE - 1)
+    off = addr - base
+
+    fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+    try:
+        mem = mmap.mmap(fd, PAGE, offset=base)
+        try:
+            if value is not None:
+                mem[off:off + 4] = struct.pack("<I", value)
+            return struct.unpack("<I", mem[off:off + 4])[0]
+        finally:
+            mem.close()
+    finally:
+        os.close(fd)
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
+        return 2
+
+    addr = int(argv[1], 0)          # base 0 accepts 0x... and decimal
+    if addr % 4:
+        print(f"error: {addr:#x} is not 4-byte aligned", file=sys.stderr)
+        return 1
+
+    value = int(argv[2], 0) if len(argv) > 2 and not argv[2].startswith("-") else None
+    verbose = "-v" in argv
+
+    try:
+        result = access(addr, value)
+    except PermissionError:
+        print("error: need root (/dev/mem)", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+    if value is None:
+        print(f"{addr:#010x} = {result:#010x}")
+    elif verbose:
+        ok = "ok" if result == value else "MISMATCH"
+        print(f"{addr:#010x} <- {value:#010x}, read back {result:#010x}  {ok}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

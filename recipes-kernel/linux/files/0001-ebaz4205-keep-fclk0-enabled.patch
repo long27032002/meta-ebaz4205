@@ -1,0 +1,30 @@
+From: EBAZ4205 BSP
+Subject: [PATCH] ARM: dts: zynq-ebaz4205: keep FCLK0 enabled for the PL
+
+fclk-enable is a bitmask, one bit per FCLK. The upstream value 0x8 enables
+only FCLK3, which that author's board used as the 25 MHz Ethernet PHY clock.
+Nothing claimed FCLK0 because nothing was instantiated in the PL.
+
+Our design clocks the AXI interconnect and the AXI GPIO from FCLK0. With the
+bit clear, "clk: Disabling unused clocks" switches FCLK0 off late in boot, and
+the AXI slave is left without a clock. It then cannot answer a bus transaction,
+so the first read or write to its address hangs the CPU forever — an unmapped
+or unclocked AXI access produces no fault, just silence.
+
+0x9 = FCLK0 | FCLK3. FCLK3 is kept because later board revisions fit R1485 and
+take the PHY clock from the Zynq; on this revision it is harmless.
+---
+ arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts
++++ b/arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts
+@@ -30,7 +30,7 @@
+ 
+ &clkc {
+ 	ps-clk-frequency = <33333333>;
+-	fclk-enable = <8>;
++	fclk-enable = <9>;
+ };
+ 
+ &gem0 {

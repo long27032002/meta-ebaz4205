@@ -1,0 +1,51 @@
+From: EBAZ4205 BSP
+Subject: [PATCH] ARM: dts: zynq-ebaz4205: expose the custom AXI peripheral via UIO
+
+The hand-written AXI4-Lite slave at 0x41210000 raises a level-high interrupt
+on IRQ_F2P[0]. Binding it to uio_pdrv_genirq lets a userspace program block
+on /dev/uio0 until the interrupt fires, with no kernel module to write.
+
+Interrupt numbering: IRQ_F2P[0] reaches the GIC as ID 61. Device trees count
+shared peripheral interrupts from 32, so it is written <0 29 4>:
+    0  = SPI rather than PPI
+    29 = 61 - 32
+    4  = IRQ_TYPE_LEVEL_HIGH, matching the level-high output of the module
+
+This node is not sufficient on its own. uio_pdrv_genirq has an empty
+of_match_table that is populated only from a module parameter, so the kernel
+command line must also carry
+
+    uio_pdrv_genirq.of_id=generic-uio
+
+which the machine conf adds via KERNEL_COMMAND_APPEND. Without it the node is
+simply never claimed and /sys/class/uio stays empty, with nothing in dmesg to
+explain why.
+
+The clocks property is not decorative: without a driver holding FCLK0, the
+clock framework gates it off as unused and any access to the peripheral hangs
+the CPU forever.
+---
+ arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+--- a/arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts
++++ b/arch/arm/boot/dts/xilinx/zynq-ebaz4205.dts
+@@ -169,6 +169,18 @@
+ 		/* FCLK0; clkc index 15. The driver enables this itself. */
+ 		clocks = <&clkc 15>;
+ 	};
++
++	/*
++	 * Hand-written AXI4-Lite peripheral, see rtl/ebaz_axi_demo.v.
++	 * Exposed through UIO so userspace can wait on its interrupt.
++	 */
++	ebaz_demo: ebaz-demo@41210000 {
++		compatible = "generic-uio";
++		reg = <0x41210000 0x10000>;
++		interrupt-parent = <&intc>;
++		interrupts = <0 29 4>;   /* IRQ_F2P[0] = GIC 61 = SPI 29, level high */
++		clocks = <&clkc 15>;     /* FCLK0 — must be held on */
++	};
+ };
+ 
+ / {

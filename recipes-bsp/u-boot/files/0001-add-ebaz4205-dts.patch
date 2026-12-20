@@ -1,0 +1,24 @@
+From: EBAZ4205 BSP
+Subject: [PATCH] arm: dts: add zynq-ebaz4205
+
+u-boot-xlnx 2024.01 ships no device tree for the EBAZ4205, so
+xilinx_zynq_virt_defconfig falls back to zynq-zc706. U-Boot then reports the
+wrong memory size (1 GiB instead of 256 MB) and places the FDT outside real
+RAM.
+
+The .dts itself is supplied through the bbappend SRC_URI; this patch only adds
+the Makefile entry so that it gets built.
+---
+ arch/arm/dts/Makefile | 1 +
+ 1 file changed, 1 insertion(+)
+
+--- a/arch/arm/dts/Makefile
++++ b/arch/arm/dts/Makefile
+@@ -372,6 +372,7 @@ dtb-$(CONFIG_ARCH_UNIPHIER_SLD8) += \
+ 
+ dtb-$(CONFIG_ARCH_ZYNQ) += \
+	bitmain-antminer-s9.dtb \
++	zynq-ebaz4205.dtb \
+	zynq-cc108.dtb \
+	zynq-cse-nand.dtb \
+	zynq-cse-nor.dtb \
