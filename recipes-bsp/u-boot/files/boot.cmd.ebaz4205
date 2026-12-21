@@ -88,11 +88,23 @@ if test "${usenfs}" = "1"; then
 		fatload ${devtype} ${devnum}:${distro_bootpart} @@DEVICETREE_ADDRESS@@ system.dtb
 	fi
 
-	# "nfsvers=3", NOT "v3": the kernel's NFS root option parser is separate
-	# from userspace mount.nfs and does not reliably accept the short form.
-	# A bad option gives "VFS: Unable to mount root fs via NFS" with no
-	# specific explanation.
-	# "nolock" skips NLM/statd — not needed for a development rootfs.
+	# "nfsvers=3" is used rather than the short form "v3".
+	#
+	# UNVERIFIED CLAIM: an earlier version of this comment stated that the
+	# kernel's NFS root parser "does not reliably accept the short form". The
+	# source does not support that. fs/nfs/nfsroot.c splits off the export path
+	# and appends the remaining options verbatim, and fs/nfs/fs_context.c
+	# registers fsparam_flag("v3", Opt_v) alongside "vers" and "nfsvers" -- so
+	# "v3" should reach the same parser and be accepted.
+	#
+	# The failure itself was real ("VFS: Unable to mount root fs via NFS", with
+	# no specific explanation). What is unsupported is the stated cause; the
+	# original problem may have been something else that "v3" was blamed for.
+	#
+	# Keeping nfsvers=3 regardless: it works, and it is more explicit. To settle
+	# it, set "v3" here, rebuild boot.scr, and observe.
+	#
+	# "nolock" skips NLM/statd -- not needed for a development rootfs.
 	#
 	# ip=<board>:<server>:<gw>:<netmask>:<hostname>:<iface>:<autoconf>
 	setenv bootargs root=/dev/nfs rw nfsroot=${nfsserver}:${nfspath},nfsvers=3,tcp,nolock ip=${boardip}:${nfsserver}::${netmask}:ebaz4205:eth0:off @@KERNEL_COMMAND_APPEND@@
