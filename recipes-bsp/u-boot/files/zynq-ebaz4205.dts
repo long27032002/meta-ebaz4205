@@ -72,9 +72,22 @@
 &clkc {
 	/*
 	 * 33.333 MHz from oscillator X8 (schematic page 3, ball E7).
-	 * Get this wrong and every derived clock is wrong: the CPU would come out
-	 * at 1000 MHz (above the 667 MHz rating of the 7z010-1) and DDR at 800
-	 * instead of 533.
+	 *
+	 * Get this wrong and every derived clock is wrong. Note the direction: the
+	 * oscillator runs at 33.333 MHz whatever it is told, so a declared 50 MHz
+	 * does not raise any frequency. It makes the tools pick multipliers and
+	 * dividers that would hit the targets FROM 50 MHz, and the silicon then
+	 * applies those to the real 33.333 MHz -- so every clock lands at roughly
+	 * 2/3 of its intended rate, DDR timings are converted from nanoseconds
+	 * against an imagined clock, and 115200 baud becomes ~76800 while the
+	 * terminal stays at 115200. Dead or garbled console, DDR that does not
+	 * train, and nothing reporting a bad clock.
+	 *
+	 * An earlier version of this comment said the CPU "would come out at
+	 * 1000 MHz". That holds the multiplier fixed while scaling the input, which
+	 * is backwards -- the multiplier is an output of the solver, not a constant.
+	 * The same error was present in ebaz4205_ps/README.md and
+	 * tcl/system_bd.tcl and has been corrected in both.
 	 */
 	ps-clk-frequency = <33333333>;
 };
